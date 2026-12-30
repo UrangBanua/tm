@@ -63,20 +63,51 @@ pub fn format_rate_with_unit(bytes_per_second: f64, unit: SpeedUnit) -> String {
 }
 
 fn format_rate_auto(bytes_per_second: f64) -> String {
-    const KB: f64 = 1024.0;
-    const MB: f64 = KB * 1024.0;
-    const GB: f64 = MB * 1024.0;
+    // Standar kecepatan internet menggunakan bit (1 Byte = 8 bits)
+    // Menggunakan basis desimal (1000) sesuai standar ISP (kbps, Mbps, Gbps)
+    const KB_BITS: f64 = 1_000.0;
+    const MB_BITS: f64 = 1_000_000.0;
+    const GB_BITS: f64 = 1_000_000_000.0;
 
-    if bytes_per_second >= GB {
-        return format!("{:.1} GB/s", bytes_per_second / GB);
+    let bits_per_second = bytes_per_second * 8.0;
+
+    if bits_per_second >= GB_BITS {
+        return format!("{:.1} Gb/s", bits_per_second / GB_BITS);
     }
-    if bytes_per_second >= MB {
-        return format!("{:.1} MB/s", bytes_per_second / MB);
+    if bits_per_second >= MB_BITS {
+        return format!("{:.1} Mb/s", bits_per_second / MB_BITS);
     }
-    if bytes_per_second >= KB {
-        return format!("{:.1} KB/s", bytes_per_second / KB);
+    if bits_per_second >= KB_BITS {
+        return format!("{:.1} kb/s", bits_per_second / KB_BITS);
     }
-    format!("{:.0} B/s", bytes_per_second)
+    format!("{:.0} b/s", bits_per_second)
+}
+
+/// Memformat persentase metrik sistem dengan label, atau "--" jika tidak tersedia.
+pub fn format_percent(label: &str, percent: Option<f64>) -> String {
+    match percent {
+        Some(v) if v.is_finite() && v >= 0.0 => {
+            let clamped = v.clamp(0.0, 100.0);
+            format!("{label} {clamped:.0}%")
+        }
+        _ => format!("{label} --"),
+    }
+}
+
+/// Memformat penggunaan RAM dalam satuan GB, atau "RAM --" jika tidak tersedia.
+pub fn format_ram_gb(ram_gb: Option<f64>) -> String {
+    match ram_gb {
+        Some(v) if v.is_finite() && v >= 0.0 => format!("RAM {v:.1} GB"),
+        _ => "RAM --".to_string(),
+    }
+}
+
+/// Memformat penggunaan VRAM dalam satuan GB, atau "VRAM --" jika tidak tersedia.
+pub fn format_vram_gb(vram_gb: Option<f64>) -> String {
+    match vram_gb {
+        Some(v) if v.is_finite() && v >= 0.0 => format!("VRAM {v:.1} GB"),
+        _ => "VRAM --".to_string(),
+    }
 }
 
 #[cfg(test)]
