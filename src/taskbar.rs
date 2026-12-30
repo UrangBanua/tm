@@ -11,13 +11,15 @@ pub use native::{
     WM_OVERLAY_POSITION_CHANGED, overlay_window_flags,
 };
 pub use policy::{
-    format_overlay_rates, overlay_needs_render, should_show_overlay,
-    should_show_overlay_for_traffic, taskbar_geometry_sync_needed, taskbar_sync_interval_ms,
+    SystemMetricLines, build_overlay_columns, format_overlay_grid, format_overlay_rates,
+    overlay_needs_render, should_show_overlay, should_show_overlay_for_traffic,
+    taskbar_geometry_sync_needed, taskbar_sync_interval_ms,
 };
 
 #[cfg(test)]
 use geometry::{
-    centered_overlay_y, max_font_size_points, overlay_size_for_font, position_ratio_from_offset,
+    centered_overlay_y, max_font_size_points, overlay_size_for_content, overlay_size_for_font,
+    position_ratio_from_offset,
 };
 #[cfg(test)]
 use native::{

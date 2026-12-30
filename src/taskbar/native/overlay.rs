@@ -3,6 +3,7 @@ use crate::context_menu::{self, MenuAction};
 use crate::display::SpeedUnit;
 use crate::network::NetworkInterface;
 use crate::settings::OverlayFont;
+use crate::system_metrics::GpuAdapter;
 use std::ffi::c_void;
 use windows::Win32::Foundation::HWND;
 
@@ -13,6 +14,7 @@ pub struct OverlayWindow {
     window_title: Option<Vec<u16>>,
     manual_position: Option<u16>,
     manual_width: i32,
+    auto_width: Option<i32>,
     hide_when_idle: bool,
     overlay_movement_locked: bool,
     traffic_active: bool,
@@ -38,6 +40,7 @@ impl OverlayWindow {
             window_title: None,
             manual_position,
             manual_width: overlay_size(96).width,
+            auto_width: None,
             hide_when_idle: false,
             overlay_movement_locked,
             traffic_active: false,
@@ -47,12 +50,18 @@ impl OverlayWindow {
     }
 
     pub fn set_rates(&mut self, download: &str, upload: &str) {
-        let (download, upload) = format_overlay_rates(download, upload);
-        let title = wide(&format!("{download}\n{upload}"));
+        self.set_metrics(download, upload, &SystemMetricLines::default());
+    }
+
+    /// Memperbarui teks grid overlay (jaringan serta metrik sistem opsional) dan menyesuaikan lebarnya.
+    pub fn set_metrics(&mut self, download: &str, upload: &str, metrics: &SystemMetricLines) {
+        let grid = format_overlay_grid(download, upload, metrics);
+        let title = wide(&grid);
         let title_changed = self.window_title.as_ref() != Some(&title);
         let overlay_visible = unsafe { IsWindowVisible(self.hwnd) } != 0;
 
         if !overlay_visible {
+            self.auto_width = measure_overlay_logical_width(self.hwnd, &title);
             self.window_title = Some(title);
             return;
         }
@@ -64,15 +73,25 @@ impl OverlayWindow {
         unsafe {
             SetWindowTextW(self.hwnd, title.as_ptr());
         }
+        let measured_auto_width = measure_overlay_logical_width(self.hwnd, &title);
+        let min_width = overlay_size(96).width;
+        let effective_changed = self.auto_width.map(|w| w.max(min_width))
+            != measured_auto_width.map(|w| w.max(min_width));
+        self.auto_width = measured_auto_width;
         self.window_title = Some(title);
+
         if self.manual_position.is_some()
             && let Some(title) = self.window_title.clone()
         {
             self.update_manual_width(&title);
+        } else if effective_changed {
+            // Segarkan geometri agar lebar overlay otomatis langsung menyesuaikan jumlah kolom.
+            let _ = self.sync_taskbar();
         }
         unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 1) };
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn show_context_menu(
         &self,
         current: SpeedUnit,
@@ -80,6 +99,12 @@ impl OverlayWindow {
         current_interface: Option<u32>,
         hide_when_idle: bool,
         interfaces: &[NetworkInterface],
+        show_cpu: bool,
+        show_ram: bool,
+        show_gpu: bool,
+        show_vram: bool,
+        current_gpu_luid: Option<u64>,
+        gpus: &[GpuAdapter],
     ) -> Option<MenuAction> {
         context_menu::show_context_menu(context_menu::MenuOptions {
             owner: HWND(self.hwnd as *mut c_void),
@@ -91,6 +116,12 @@ impl OverlayWindow {
             hide_when_idle,
             overlay_movement_locked: self.overlay_movement_locked,
             interfaces,
+            show_cpu,
+            show_ram,
+            show_gpu,
+            show_vram,
+            current_gpu_luid,
+            gpus,
         })
     }
 
@@ -185,10 +216,11 @@ impl OverlayWindow {
 
     pub fn set_font(&mut self, font: &OverlayFont) -> Result<(), TaskbarError> {
         OVERLAY_FONT.with(|current| *current.borrow_mut() = font.clone());
-        if self.manual_position.is_some()
-            && let Some(title) = self.window_title.clone()
-        {
-            self.update_manual_width(&title);
+        if let Some(title) = self.window_title.clone() {
+            self.auto_width = measure_overlay_logical_width(self.hwnd, &title);
+            if self.manual_position.is_some() {
+                self.update_manual_width(&title);
+            }
         }
         unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 1) };
         self.sync_taskbar()
@@ -298,6 +330,9 @@ impl OverlayWindow {
         self.manual_position = None;
         OVERLAY_MANUAL_POSITION.with(|manual| manual.set(false));
         OVERLAY_DRAG_ENABLED.with(|enabled| enabled.set(false));
+        if let Some(title) = self.window_title.as_ref() {
+            self.auto_width = measure_overlay_logical_width(self.hwnd, title);
+        }
         unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 1) };
     }
 
@@ -408,7 +443,7 @@ impl OverlayWindow {
             dpi,
         };
         let point_size_tenths = OVERLAY_FONT.with(|font| font.borrow().point_size_tenths);
-        let mut size = overlay_size_for_font(point_size_tenths);
+        let mut size = overlay_size_for_content(point_size_tenths, self.auto_width);
         if self.manual_position.is_some() {
             size.width = self.manual_width;
         }

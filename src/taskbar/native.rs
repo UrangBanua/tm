@@ -63,7 +63,46 @@ fn create_overlay_font(dpi: u32) -> isize {
         }
     })
 }
-fn measure_overlay_text_width(hwnd: isize, text: &[u16]) -> Option<i32> {
+fn overlay_column_gap(dpi: u32) -> i32 {
+    ((12.0 * (dpi.max(96) as f64 / 96.0)).round() as i32).max(1)
+}
+
+fn overlay_horizontal_padding(dpi: u32) -> i32 {
+    ((4.0 * (dpi.max(96) as f64 / 96.0)).round() as i32).max(1)
+}
+
+/// Mengukur lebar piksel maksimum tiap kolom pada teks grid UTF-16 (`\n` baris, `\t` kolom).
+fn measure_grid_columns_px(hdc: isize, text: &[u16]) -> Option<Vec<i32>> {
+    let trimmed = text.strip_suffix(&[0]).unwrap_or(text);
+    let mut col_widths = Vec::new();
+
+    for line in trimmed.split(|unit| *unit == b'\n' as u16) {
+        for (col_idx, cell) in line.split(|unit| *unit == b'\t' as u16).enumerate() {
+            if col_idx >= col_widths.len() {
+                col_widths.resize(col_idx + 1, 0);
+            }
+            if cell.is_empty() {
+                continue;
+            }
+            let mut size = WinSize {
+                width: 0,
+                height: 0,
+            };
+            if unsafe { GetTextExtentPoint32W(hdc, cell.as_ptr(), cell.len() as i32, &mut size) }
+                == 0
+            {
+                log_last_win32_error("GetTextExtentPoint32W");
+                return None;
+            }
+            col_widths[col_idx] = col_widths[col_idx].max(size.width);
+        }
+    }
+
+    Some(col_widths)
+}
+
+/// Mengukur total lebar overlay dalam piksel perangkat beserta DPI jendela.
+fn measure_overlay_text_width_with_dpi(hwnd: isize, text: &[u16]) -> Option<(i32, u32)> {
     let hdc = unsafe { GetDC(hwnd) };
     if hdc == 0 {
         log_last_win32_error("GetDC");
@@ -88,36 +127,29 @@ fn measure_overlay_text_width(hwnd: isize, text: &[u16]) -> Option<i32> {
         return None;
     }
 
-    let mut max_width = 0;
-    let mut measured = true;
-    for line in text
-        .strip_suffix(&[0])
-        .unwrap_or(text)
-        .split(|unit| *unit == b'\n' as u16)
-    {
-        let mut size = WinSize {
-            width: 0,
-            height: 0,
-        };
-        if unsafe { GetTextExtentPoint32W(hdc, line.as_ptr(), line.len() as i32, &mut size) } == 0 {
-            log_last_win32_error("GetTextExtentPoint32W");
-            measured = false;
-            break;
-        }
-        max_width = max_width.max(size.width);
-    }
+    let col_widths = measure_grid_columns_px(hdc, text);
 
     unsafe {
         SelectObject(hdc, old_font);
         DeleteObject(font);
         ReleaseDC(hwnd, hdc);
     }
-    if measured {
-        let padding = ((4.0 * (dpi as f64 / 96.0)).round() as i32).max(1);
-        Some(max_width + padding * 2)
-    } else {
-        None
-    }
+
+    let col_widths = col_widths?;
+    let total_cols_width: i32 = col_widths.iter().sum();
+    let gap_total = overlay_column_gap(dpi) * (col_widths.len().saturating_sub(1) as i32);
+    let padding = overlay_horizontal_padding(dpi);
+    Some((total_cols_width + gap_total + padding * 2, dpi))
+}
+
+fn measure_overlay_text_width(hwnd: isize, text: &[u16]) -> Option<i32> {
+    measure_overlay_text_width_with_dpi(hwnd, text).map(|(width, _)| width)
+}
+
+/// Mengonversi lebar perangkat terukur ke piksel logis 96-DPI untuk penskalaan multi-DPI.
+fn measure_overlay_logical_width(hwnd: isize, text: &[u16]) -> Option<i32> {
+    measure_overlay_text_width_with_dpi(hwnd, text)
+        .map(|(device_width, dpi)| (device_width as f64 * 96.0 / dpi as f64).ceil() as i32)
 }
 pub fn overlay_window_flags() -> u32 {
     WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED

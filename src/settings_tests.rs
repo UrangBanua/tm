@@ -62,6 +62,11 @@ fn settings_round_trip_in_one_json_file() {
         overlay_position: Some(1230),
         hide_when_idle: true,
         overlay_movement_locked: true,
+        show_cpu: false,
+        show_ram: false,
+        show_gpu: false,
+        show_vram: false,
+        gpu_luid: Some(9_876_543_210),
     };
 
     write_settings(path.path(), &settings).unwrap();
@@ -71,6 +76,11 @@ fn settings_round_trip_in_one_json_file() {
     assert!(config.contains("\"overlay_font\""));
     assert!(config.contains("\"poll_interval_ms\""));
     assert!(config.contains("\"overlay_position_ratio\": 1230"));
+    assert!(config.contains("\"show_cpu\": false"));
+    assert!(config.contains("\"show_ram\": false"));
+    assert!(config.contains("\"show_gpu\": false"));
+    assert!(config.contains("\"show_vram\": false"));
+    assert!(config.contains("\"gpu_luid\": 9876543210"));
 }
 
 #[test]
@@ -86,7 +96,12 @@ fn invalid_config_values_use_individual_defaults() {
             "network_interface": "invalid",
             "overlay_position": -1,
             "hide_when_idle": "invalid",
-            "overlay_movement_locked": true
+            "overlay_movement_locked": true,
+            "show_cpu": "yes",
+            "show_ram": 1,
+            "show_gpu": null,
+            "show_vram": [],
+            "gpu_luid": -5
         }"#,
     )
     .unwrap();
@@ -142,4 +157,63 @@ fn legacy_setting_files_are_ignored() {
 fn unsupported_values_cannot_be_saved() {
     assert!(save_poll_interval_ms(750).is_err());
     assert!(save_overlay_position(Some(10_001)).is_err());
+}
+
+// Pastikan nilai bawaan metrik sistem aktif dan GPU LUID kosong
+#[test]
+fn metric_and_gpu_defaults_match_expected_values() {
+    let defaults = AppSettings::default();
+    assert!(defaults.show_cpu);
+    assert!(defaults.show_ram);
+    assert!(defaults.show_gpu);
+    assert!(defaults.show_vram);
+    assert_eq!(defaults.gpu_luid, None);
+}
+
+// Uji round-trip campuran untuk metrik sistem dan GPU LUID 64-bit penuh
+#[test]
+fn metric_and_gpu_settings_round_trip() {
+    let path = TempPath::new();
+    let settings = AppSettings {
+        show_cpu: false,
+        show_ram: true,
+        show_gpu: false,
+        show_vram: true,
+        gpu_luid: Some(u64::MAX),
+        ..AppSettings::default()
+    };
+
+    write_settings(path.path(), &settings).unwrap();
+    assert_eq!(load_settings(path.path()).unwrap(), settings);
+
+    let without_gpu = AppSettings {
+        gpu_luid: None,
+        ..settings
+    };
+    write_settings(path.path(), &without_gpu).unwrap();
+    assert_eq!(load_settings(path.path()).unwrap(), without_gpu);
+}
+
+// Pastikan nilai gpu_luid dan show_* yang tidak valid kembali ke default masing-masing
+#[test]
+fn invalid_metric_and_gpu_values_fall_back_to_defaults() {
+    let cases = [
+        r#"{"show_cpu": false, "gpu_luid": "0x1234"}"#,
+        r#"{"show_cpu": false, "gpu_luid": 1.5}"#,
+        r#"{"show_cpu": false, "gpu_luid": true}"#,
+        r#"{"show_cpu": false, "gpu_luid": 18446744073709551616}"#,
+    ];
+
+    for raw in cases {
+        let path = TempPath::new();
+        fs::create_dir_all(path.directory()).unwrap();
+        fs::write(path.path(), raw).unwrap();
+
+        let loaded = load_settings(path.path()).unwrap();
+        assert!(!loaded.show_cpu);
+        assert!(loaded.show_ram);
+        assert!(loaded.show_gpu);
+        assert!(loaded.show_vram);
+        assert_eq!(loaded.gpu_luid, None);
+    }
 }

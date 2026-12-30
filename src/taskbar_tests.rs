@@ -334,3 +334,141 @@ fn overlay_height_grows_with_font_size_and_picker_respects_taskbar_height() {
     assert_eq!(max_font_size_points(40, 96), 15);
     assert_eq!(max_font_size_points(40, 144), 10);
 }
+
+#[test]
+fn builds_overlay_columns_for_one_two_and_three_columns() {
+    assert_eq!(
+        build_overlay_columns("1.5 MB/s", "256 KB/s", &SystemMetricLines::default()),
+        vec![["↓ 1.5 MB/s".to_string(), "↑ 256 KB/s".to_string()]]
+    );
+
+    let two_cols = SystemMetricLines {
+        cpu: Some("CPU 12%".to_string()),
+        ram: Some("RAM 64%".to_string()),
+        gpu: None,
+        vram: None,
+    };
+    assert_eq!(
+        build_overlay_columns("1.5 MB/s", "256 KB/s", &two_cols),
+        vec![
+            ["↓ 1.5 MB/s".to_string(), "↑ 256 KB/s".to_string()],
+            ["CPU 12%".to_string(), "RAM 64%".to_string()],
+        ]
+    );
+
+    let three_cols = SystemMetricLines {
+        cpu: Some("CPU 12%".to_string()),
+        ram: Some("RAM 64%".to_string()),
+        gpu: Some("GPU 45%".to_string()),
+        vram: Some("VRAM 4.2G".to_string()),
+    };
+    assert_eq!(
+        build_overlay_columns("1.5 MB/s", "256 KB/s", &three_cols),
+        vec![
+            ["↓ 1.5 MB/s".to_string(), "↑ 256 KB/s".to_string()],
+            ["CPU 12%".to_string(), "RAM 64%".to_string()],
+            ["GPU 45%".to_string(), "VRAM 4.2G".to_string()],
+        ]
+    );
+}
+
+#[test]
+fn builds_overlay_columns_for_partial_metric_combinations() {
+    let cpu_only = SystemMetricLines {
+        cpu: Some("CPU 12%".to_string()),
+        ram: None,
+        gpu: None,
+        vram: None,
+    };
+    assert_eq!(
+        build_overlay_columns("1.0 MB/s", "512 KB/s", &cpu_only),
+        vec![
+            ["↓ 1.0 MB/s".to_string(), "↑ 512 KB/s".to_string()],
+            ["CPU 12%".to_string(), String::new()],
+        ]
+    );
+
+    let ram_and_vram = SystemMetricLines {
+        cpu: None,
+        ram: Some("RAM 64%".to_string()),
+        gpu: None,
+        vram: Some("VRAM 4.2G".to_string()),
+    };
+    assert_eq!(
+        build_overlay_columns("1.0 MB/s", "512 KB/s", &ram_and_vram),
+        vec![
+            ["↓ 1.0 MB/s".to_string(), "↑ 512 KB/s".to_string()],
+            ["RAM 64%".to_string(), String::new()],
+            ["VRAM 4.2G".to_string(), String::new()],
+        ]
+    );
+
+    let gpu_only = SystemMetricLines {
+        cpu: None,
+        ram: None,
+        gpu: Some("GPU 45%".to_string()),
+        vram: None,
+    };
+    assert_eq!(
+        build_overlay_columns("1.0 MB/s", "512 KB/s", &gpu_only),
+        vec![
+            ["↓ 1.0 MB/s".to_string(), "↑ 512 KB/s".to_string()],
+            ["GPU 45%".to_string(), String::new()],
+        ]
+    );
+}
+
+#[test]
+fn formats_overlay_grid_across_column_counts() {
+    assert_eq!(
+        format_overlay_grid("1.5 MB/s", "256 KB/s", &SystemMetricLines::default()),
+        "↓ 1.5 MB/s\n↑ 256 KB/s"
+    );
+
+    let two_cols = SystemMetricLines {
+        cpu: Some("CPU 12%".to_string()),
+        ram: Some("RAM 64%".to_string()),
+        gpu: None,
+        vram: None,
+    };
+    assert_eq!(
+        format_overlay_grid("1.5 MB/s", "256 KB/s", &two_cols),
+        "↓ 1.5 MB/s\tCPU 12%\n↑ 256 KB/s\tRAM 64%"
+    );
+
+    let mixed_three_cols = SystemMetricLines {
+        cpu: Some("CPU 12%".to_string()),
+        ram: None,
+        gpu: Some("GPU 45%".to_string()),
+        vram: Some("VRAM 4.2G".to_string()),
+    };
+    assert_eq!(
+        format_overlay_grid("1.5 MB/s", "256 KB/s", &mixed_three_cols),
+        "↓ 1.5 MB/s\tCPU 12%\tGPU 45%\n↑ 256 KB/s\t\tVRAM 4.2G"
+    );
+}
+
+#[test]
+fn overlay_size_for_content_preserves_minimum_and_expands_for_wider_grid() {
+    assert_eq!(
+        overlay_size_for_content(90, None),
+        Size {
+            width: 180,
+            height: 32
+        }
+    );
+    assert_eq!(
+        overlay_size_for_content(90, Some(120)),
+        Size {
+            width: 180,
+            height: 32
+        }
+    );
+    assert_eq!(
+        overlay_size_for_content(120, Some(340)),
+        Size {
+            width: 340,
+            height: 40
+        }
+    );
+}

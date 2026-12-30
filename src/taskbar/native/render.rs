@@ -84,48 +84,88 @@ pub(super) fn paint_overlay(hwnd: isize) {
 
         SetBkMode(memory_dc, TRANSPARENT);
         SetTextColor(memory_dc, 0x00ffffff);
-        let length = GetWindowTextLengthW(hwnd);
+        let length = GetWindowTextLengthW(hwnd).max(0);
         let mut text = vec![0u16; (length + 1) as usize];
         GetWindowTextW(hwnd, text.as_mut_ptr(), length + 1);
-        let full_text = String::from_utf16_lossy(&text[..length as usize]);
-        let mut lines = full_text.split('\n');
-        let font = create_overlay_font(GetDpiForWindow(hwnd));
+        let text_units = &text[..length as usize];
+        let dpi = GetDpiForWindow(hwnd).max(96);
+        let font = create_overlay_font(dpi);
         let old_font = SelectObject(memory_dc, font);
         let line_height = height / 2;
         let manual_position = OVERLAY_MANUAL_POSITION.with(Cell::get);
-        let (text_padding, text_alignment) =
-            overlay_text_style(manual_position, GetDpiForWindow(hwnd));
-        let mut download_rect = WinRect {
-            left: text_padding,
-            top: 0,
-            right: width - text_padding,
-            bottom: line_height,
-        };
-        let mut upload_rect = WinRect {
-            left: text_padding,
-            top: line_height,
-            right: width - text_padding,
-            bottom: height,
-        };
-        if let Some(download) = lines.next() {
-            let download_text = wide(download);
-            DrawTextW(
-                memory_dc,
-                download_text.as_ptr(),
-                download_text.len() as i32 - 1,
-                &mut download_rect,
-                DT_SINGLELINE | DT_VCENTER | text_alignment,
-            );
-        }
-        if let Some(upload) = lines.next() {
-            let upload_text = wide(upload);
-            DrawTextW(
-                memory_dc,
-                upload_text.as_ptr(),
-                upload_text.len() as i32 - 1,
-                &mut upload_rect,
-                DT_SINGLELINE | DT_VCENTER | text_alignment,
-            );
+        let (text_padding, text_alignment) = overlay_text_style(manual_position, dpi);
+        let col_widths = measure_grid_columns_px(memory_dc, text_units).unwrap_or_default();
+        let full_text = String::from_utf16_lossy(text_units);
+
+        if col_widths.len() <= 1 {
+            // Mode 1 kolom: pertahankan perataan dan padding asli.
+            let mut lines = full_text.split('\n');
+            let mut download_rect = WinRect {
+                left: text_padding,
+                top: 0,
+                right: width - text_padding,
+                bottom: line_height,
+            };
+            let mut upload_rect = WinRect {
+                left: text_padding,
+                top: line_height,
+                right: width - text_padding,
+                bottom: height,
+            };
+            if let Some(download) = lines.next() {
+                let download_text = wide(download);
+                DrawTextW(
+                    memory_dc,
+                    download_text.as_ptr(),
+                    download_text.len() as i32 - 1,
+                    &mut download_rect,
+                    DT_SINGLELINE | DT_VCENTER | text_alignment,
+                );
+            }
+            if let Some(upload) = lines.next() {
+                let upload_text = wide(upload);
+                DrawTextW(
+                    memory_dc,
+                    upload_text.as_ptr(),
+                    upload_text.len() as i32 - 1,
+                    &mut upload_rect,
+                    DT_SINGLELINE | DT_VCENTER | text_alignment,
+                );
+            }
+        } else {
+            // Mode multi-kolom: gambar tiap sel rata kiri di dalam rect kolomnya.
+            let col_gap = overlay_column_gap(dpi);
+            let total_content_width = col_widths.iter().sum::<i32>()
+                + col_gap * (col_widths.len().saturating_sub(1) as i32);
+            let start_x = if manual_position {
+                text_padding
+            } else {
+                (width - text_padding - total_content_width).max(text_padding)
+            };
+
+            let row_bounds = [(0, line_height), (line_height, height)];
+            for (line, &(row_top, row_bottom)) in full_text.split('\n').zip(row_bounds.iter()) {
+                let mut col_x = start_x;
+                for (cell, &col_w) in line.split('\t').zip(col_widths.iter()) {
+                    if !cell.is_empty() && col_w > 0 {
+                        let cell_wide = wide(cell);
+                        let mut cell_rect = WinRect {
+                            left: col_x,
+                            top: row_top,
+                            right: col_x + col_w,
+                            bottom: row_bottom,
+                        };
+                        DrawTextW(
+                            memory_dc,
+                            cell_wide.as_ptr(),
+                            cell_wide.len() as i32 - 1,
+                            &mut cell_rect,
+                            DT_SINGLELINE | DT_VCENTER | DT_LEFT,
+                        );
+                    }
+                    col_x += col_w + col_gap;
+                }
+            }
         }
         SelectObject(memory_dc, old_font);
         DeleteObject(font);

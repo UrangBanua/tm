@@ -8,14 +8,16 @@ use tm::{
     display::SpeedUnit,
     network::CounterSnapshot,
     settings::{
-        OverlayFont, load_hide_when_idle, load_network_interface, load_overlay_font,
-        load_overlay_movement_locked, load_overlay_position, load_poll_interval_ms,
-        load_speed_unit, save_overlay_position,
+        OverlayFont, load_gpu_luid, load_hide_when_idle, load_network_interface, load_overlay_font,
+        load_overlay_movement_locked, load_overlay_position, load_poll_interval_ms, load_show_cpu,
+        load_show_gpu, load_show_ram, load_show_vram, load_speed_unit, save_overlay_position,
     },
+    system_metrics::CpuSnapshot,
     taskbar::{
-        OverlayWindow, WM_OVERLAY_CONTEXT_MENU, WM_OVERLAY_DRAG_MOVED, WM_OVERLAY_DRAG_STARTED,
-        WM_OVERLAY_POSITION_CHANGED, taskbar_sync_interval_ms,
+        OverlayWindow, SystemMetricLines, WM_OVERLAY_CONTEXT_MENU, WM_OVERLAY_DRAG_MOVED,
+        WM_OVERLAY_DRAG_STARTED, WM_OVERLAY_POSITION_CHANGED, taskbar_sync_interval_ms,
     },
+    windows_system::GpuUsageSampler,
 };
 
 struct App {
@@ -26,9 +28,17 @@ struct App {
     manual_position: Option<u16>,
     hide_when_idle: bool,
     overlay_movement_locked: bool,
+    show_cpu: bool,
+    show_ram: bool,
+    show_gpu: bool,
+    show_vram: bool,
+    current_gpu_luid: Option<u64>,
     overlay: Option<OverlayWindow>,
     previous: Option<CounterSnapshot>,
+    previous_cpu: Option<CpuSnapshot>,
+    gpu_sampler: Option<GpuUsageSampler>,
     latest_rates: Option<(f64, f64)>,
+    latest_metrics: SystemMetricLines,
     traffic_active: bool,
     last_sample: Instant,
     last_taskbar_sync: Instant,
@@ -91,6 +101,49 @@ impl App {
                 false
             }
         };
+        // Muat preferensi metrik sistem dan GPU pilihan dari konfigurasi.
+        let show_cpu = match load_show_cpu() {
+            Ok(show) => show,
+            Err(error) => {
+                debug(&format!("tm: show CPU setting load failed: {error:?}"));
+                true
+            }
+        };
+        let show_ram = match load_show_ram() {
+            Ok(show) => show,
+            Err(error) => {
+                debug(&format!("tm: show RAM setting load failed: {error:?}"));
+                true
+            }
+        };
+        let show_gpu = match load_show_gpu() {
+            Ok(show) => show,
+            Err(error) => {
+                debug(&format!("tm: show GPU setting load failed: {error:?}"));
+                true
+            }
+        };
+        let show_vram = match load_show_vram() {
+            Ok(show) => show,
+            Err(error) => {
+                debug(&format!("tm: show VRAM setting load failed: {error:?}"));
+                true
+            }
+        };
+        let current_gpu_luid = match load_gpu_luid() {
+            Ok(luid) => luid,
+            Err(error) => {
+                debug(&format!("tm: GPU LUID setting load failed: {error:?}"));
+                None
+            }
+        };
+        let gpu_sampler = match GpuUsageSampler::new() {
+            Ok(sampler) => Some(sampler),
+            Err(error) => {
+                debug(&format!("tm: GPU sampler init failed: {error:?}"));
+                None
+            }
+        };
         let mut overlay =
             match OverlayWindow::create(manual_position, overlay_movement_locked, &current_font) {
                 Ok(window) => {
@@ -116,9 +169,17 @@ impl App {
             manual_position,
             hide_when_idle,
             overlay_movement_locked,
+            show_cpu,
+            show_ram,
+            show_gpu,
+            show_vram,
+            current_gpu_luid,
             overlay,
             previous: None,
+            previous_cpu: None,
+            gpu_sampler,
             latest_rates: None,
+            latest_metrics: SystemMetricLines::default(),
             traffic_active,
             last_sample: Instant::now(),
             last_taskbar_sync: Instant::now(),
@@ -147,6 +208,7 @@ impl App {
                 messages::dispatch(&message);
             }
 
+            // Ambil sampel jaringan sekaligus metrik sistem setiap interval polling terlewati.
             if self.last_sample.elapsed() >= Duration::from_millis(self.poll_interval_ms) {
                 self.sample_network();
             }

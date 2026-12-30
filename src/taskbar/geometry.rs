@@ -41,6 +41,18 @@ pub(super) fn overlay_size_for_font(point_size_tenths: i32) -> Size {
     size
 }
 
+/// Menghitung ukuran logis overlay dengan menyesuaikan lebar minimum terhadap lebar konten.
+pub(super) fn overlay_size_for_content(
+    point_size_tenths: i32,
+    content_logical_width: Option<i32>,
+) -> Size {
+    let mut size = overlay_size_for_font(point_size_tenths);
+    if let Some(width) = content_logical_width {
+        size.width = size.width.max(width);
+    }
+    size
+}
+
 pub(super) fn centered_overlay_y(container_height: i32, overlay_height: i32) -> i32 {
     (container_height - overlay_height) / 2
 }

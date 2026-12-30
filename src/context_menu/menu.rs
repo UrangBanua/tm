@@ -13,9 +13,13 @@ struct MenuHandles {
     unit_menu: HMENU,
     poll_interval_menu: HMENU,
     interface_menu: HMENU,
+    metrics_menu: HMENU,
+    gpu_menu: HMENU,
     submenu_attached: bool,
     poll_interval_submenu_attached: bool,
     interface_submenu_attached: bool,
+    metrics_submenu_attached: bool,
+    gpu_submenu_attached: bool,
 }
 
 pub fn show_context_menu(options: MenuOptions<'_>) -> Option<MenuAction> {
@@ -65,14 +69,59 @@ pub fn show_context_menu(options: MenuOptions<'_>) -> Option<MenuAction> {
             return None;
         }
     };
+    let metrics_menu = match unsafe { CreatePopupMenu() } {
+        Ok(menu) => menu,
+        Err(error) => {
+            log_error("creating metrics submenu", &error);
+            if let Err(error) = unsafe { DestroyMenu(interface_menu) } {
+                log_error("destroying network interface submenu", &error);
+            }
+            if let Err(error) = unsafe { DestroyMenu(poll_interval_menu) } {
+                log_error("destroying polling interval submenu", &error);
+            }
+            if let Err(error) = unsafe { DestroyMenu(unit_menu) } {
+                log_error("destroying speed unit submenu", &error);
+            }
+            if let Err(error) = unsafe { DestroyMenu(menu) } {
+                log_error("destroying overlay menu", &error);
+            }
+            return None;
+        }
+    };
+    let gpu_menu = match unsafe { CreatePopupMenu() } {
+        Ok(menu) => menu,
+        Err(error) => {
+            log_error("creating gpu submenu", &error);
+            if let Err(error) = unsafe { DestroyMenu(metrics_menu) } {
+                log_error("destroying metrics submenu", &error);
+            }
+            if let Err(error) = unsafe { DestroyMenu(interface_menu) } {
+                log_error("destroying network interface submenu", &error);
+            }
+            if let Err(error) = unsafe { DestroyMenu(poll_interval_menu) } {
+                log_error("destroying polling interval submenu", &error);
+            }
+            if let Err(error) = unsafe { DestroyMenu(unit_menu) } {
+                log_error("destroying speed unit submenu", &error);
+            }
+            if let Err(error) = unsafe { DestroyMenu(menu) } {
+                log_error("destroying overlay menu", &error);
+            }
+            return None;
+        }
+    };
     let mut menus = MenuHandles {
         menu,
         unit_menu,
         poll_interval_menu,
         interface_menu,
+        metrics_menu,
+        gpu_menu,
         submenu_attached: false,
         poll_interval_submenu_attached: false,
         interface_submenu_attached: false,
+        metrics_submenu_attached: false,
+        gpu_submenu_attached: false,
     };
     let selection = build_and_track_menu(&mut menus, options);
     if !menus.submenu_attached
@@ -89,6 +138,16 @@ pub fn show_context_menu(options: MenuOptions<'_>) -> Option<MenuAction> {
         && let Err(error) = unsafe { DestroyMenu(menus.interface_menu) }
     {
         log_error("destroying network interface submenu", &error);
+    }
+    if !menus.metrics_submenu_attached
+        && let Err(error) = unsafe { DestroyMenu(menus.metrics_menu) }
+    {
+        log_error("destroying metrics submenu", &error);
+    }
+    if !menus.gpu_submenu_attached
+        && let Err(error) = unsafe { DestroyMenu(menus.gpu_menu) }
+    {
+        log_error("destroying gpu submenu", &error);
     }
     if let Err(error) = unsafe { DestroyMenu(menus.menu) } {
         log_error("destroying overlay menu", &error);
@@ -203,6 +262,77 @@ fn build_and_track_menu(
         )?;
     }
     menus.interface_submenu_attached = true;
+    // Tambahkan submenu untuk mengaktifkan/menonaktifkan tampilan metrik sistem.
+    let metric_items = [
+        (w!("CPU"), MENU_COMMAND_SHOW_CPU, options.show_cpu),
+        (w!("RAM"), MENU_COMMAND_SHOW_RAM, options.show_ram),
+        (w!("GPU"), MENU_COMMAND_SHOW_GPU, options.show_gpu),
+        (w!("VRAM"), MENU_COMMAND_SHOW_VRAM, options.show_vram),
+    ];
+    for (label, command_id, checked) in metric_items {
+        let flags = MF_STRING
+            | if checked {
+                MF_CHECKED
+            } else {
+                MENU_ITEM_FLAGS(0)
+            };
+        unsafe {
+            AppendMenuW(menus.metrics_menu, flags, command_id as usize, label)?;
+        }
+    }
+    unsafe {
+        AppendMenuW(
+            menus.menu,
+            MF_POPUP | MF_STRING,
+            menus.metrics_menu.0 as usize,
+            w!("Metrics"),
+        )?;
+    }
+    menus.metrics_submenu_attached = true;
+    // Tambahkan submenu pilihan GPU (otomatis atau adaptor spesifik berdasarkan LUID).
+    let gpu_automatic_flags = MF_STRING
+        | if options.current_gpu_luid.is_none() {
+            MF_CHECKED
+        } else {
+            MENU_ITEM_FLAGS(0)
+        };
+    unsafe {
+        AppendMenuW(
+            menus.gpu_menu,
+            gpu_automatic_flags,
+            GPU_COMMAND_FIRST as usize,
+            w!("Automatic"),
+        )?;
+    }
+    for (index, gpu) in options.gpus.iter().enumerate() {
+        let label = format!("GPU {}: {}", gpu.index, gpu.name)
+            .encode_utf16()
+            .chain(Some(0))
+            .collect::<Vec<_>>();
+        let flags = MF_STRING
+            | if options.current_gpu_luid == Some(gpu.luid) {
+                MF_CHECKED
+            } else {
+                MENU_ITEM_FLAGS(0)
+            };
+        unsafe {
+            AppendMenuW(
+                menus.gpu_menu,
+                flags,
+                (GPU_COMMAND_FIRST + index as u32 + 1) as usize,
+                PCWSTR(label.as_ptr()),
+            )?;
+        }
+    }
+    unsafe {
+        AppendMenuW(
+            menus.menu,
+            MF_POPUP | MF_STRING,
+            menus.gpu_menu.0 as usize,
+            w!("GPU"),
+        )?;
+    }
+    menus.gpu_submenu_attached = true;
     unsafe {
         AppendMenuW(
             menus.menu,
@@ -280,6 +410,7 @@ fn build_and_track_menu(
     Ok(menu_action_from_command(
         command.0 as u32,
         options.interfaces,
+        options.gpus,
     ))
 }
 

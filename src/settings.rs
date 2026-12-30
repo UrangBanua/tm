@@ -33,6 +33,12 @@ struct AppSettings {
     overlay_position: Option<u16>,
     hide_when_idle: bool,
     overlay_movement_locked: bool,
+    // Pengaturan tampilan metrik sistem dan GPU pilihan
+    show_cpu: bool,
+    show_ram: bool,
+    show_gpu: bool,
+    show_vram: bool,
+    gpu_luid: Option<u64>,
 }
 
 impl Default for AppSettings {
@@ -45,6 +51,11 @@ impl Default for AppSettings {
             overlay_position: None,
             hide_when_idle: false,
             overlay_movement_locked: false,
+            show_cpu: true,
+            show_ram: true,
+            show_gpu: true,
+            show_vram: true,
+            gpu_luid: None,
         }
     }
 }
@@ -115,6 +126,47 @@ pub fn load_overlay_movement_locked() -> io::Result<bool> {
 
 pub fn save_overlay_movement_locked(locked: bool) -> io::Result<()> {
     update_settings(|settings| settings.overlay_movement_locked = locked)
+}
+
+// Muat dan simpan pengaturan tampilan metrik sistem serta GPU pilihan
+pub fn load_show_cpu() -> io::Result<bool> {
+    Ok(load_settings(&config_path()?)?.show_cpu)
+}
+
+pub fn save_show_cpu(show: bool) -> io::Result<()> {
+    update_settings(|settings| settings.show_cpu = show)
+}
+
+pub fn load_show_ram() -> io::Result<bool> {
+    Ok(load_settings(&config_path()?)?.show_ram)
+}
+
+pub fn save_show_ram(show: bool) -> io::Result<()> {
+    update_settings(|settings| settings.show_ram = show)
+}
+
+pub fn load_show_gpu() -> io::Result<bool> {
+    Ok(load_settings(&config_path()?)?.show_gpu)
+}
+
+pub fn save_show_gpu(show: bool) -> io::Result<()> {
+    update_settings(|settings| settings.show_gpu = show)
+}
+
+pub fn load_show_vram() -> io::Result<bool> {
+    Ok(load_settings(&config_path()?)?.show_vram)
+}
+
+pub fn save_show_vram(show: bool) -> io::Result<()> {
+    update_settings(|settings| settings.show_vram = show)
+}
+
+pub fn load_gpu_luid() -> io::Result<Option<u64>> {
+    Ok(load_settings(&config_path()?)?.gpu_luid)
+}
+
+pub fn save_gpu_luid(luid: Option<u64>) -> io::Result<()> {
+    update_settings(|settings| settings.gpu_luid = luid)
 }
 
 fn update_settings(update: impl FnOnce(&mut AppSettings)) -> io::Result<()> {
@@ -202,6 +254,24 @@ fn settings_from_json(value: &Value) -> AppSettings {
         .get("overlay_movement_locked")
         .and_then(Value::as_bool)
         .unwrap_or(defaults.overlay_movement_locked);
+    // Gunakan nilai default jika tipe data JSON tidak valid atau tidak ada
+    let show_cpu = value
+        .get("show_cpu")
+        .and_then(Value::as_bool)
+        .unwrap_or(defaults.show_cpu);
+    let show_ram = value
+        .get("show_ram")
+        .and_then(Value::as_bool)
+        .unwrap_or(defaults.show_ram);
+    let show_gpu = value
+        .get("show_gpu")
+        .and_then(Value::as_bool)
+        .unwrap_or(defaults.show_gpu);
+    let show_vram = value
+        .get("show_vram")
+        .and_then(Value::as_bool)
+        .unwrap_or(defaults.show_vram);
+    let gpu_luid = value.get("gpu_luid").and_then(Value::as_u64);
 
     AppSettings {
         speed_unit,
@@ -216,6 +286,11 @@ fn settings_from_json(value: &Value) -> AppSettings {
         overlay_position,
         hide_when_idle,
         overlay_movement_locked,
+        show_cpu,
+        show_ram,
+        show_gpu,
+        show_vram,
+        gpu_luid,
     }
 }
 
@@ -233,6 +308,11 @@ fn settings_to_json(settings: &AppSettings) -> Value {
         "overlay_position_ratio": settings.overlay_position,
         "hide_when_idle": settings.hide_when_idle,
         "overlay_movement_locked": settings.overlay_movement_locked,
+        "show_cpu": settings.show_cpu,
+        "show_ram": settings.show_ram,
+        "show_gpu": settings.show_gpu,
+        "show_vram": settings.show_vram,
+        "gpu_luid": settings.gpu_luid,
     })
 }
 
