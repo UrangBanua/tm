@@ -2,7 +2,8 @@
 
 `tm` is a lightweight network traffic monitor and system metrics display for the Windows 11 taskbar. It displays download and upload rates, CPU usage, RAM usage, GPU utilization, and VRAM usage beside the primary taskbar clock. No administrator privileges required.
 
-![](./images/meter.jpg)
+<img width="234" height="43" alt="image" src="https://github.com/user-attachments/assets/3791eec8-f07b-4914-8e1f-1c29a984b131" />
+
 
 ## Features
 
